@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Free SRT & WebVTT subtitle checker | CueCut</title>
+<meta name="description" content="Check subtitle reading speed and search phrases across SRT or WebVTT captions in your browser. No upload or sign-in.">
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:940px;padding:4vw 20px;background:#101c23;color:#f7fcf9;font:16px/1.55 system-ui}header,footer,.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}header,footer{justify-content:space-between}header b,a{color:#73edc9}h1{font-size:clamp(32px,6vw,58px);line-height:1.05;letter-spacing:-.05em;margin:36px 0 14px}p,small{color:#bcd0d6}textarea,input,button,.file{font:inherit;border-radius:9px;background:#192c36;color:white;border:1px solid #496069;padding:10px}textarea{width:100%;font:15px/1.5 monospace;margin:14px 0}button,.file{cursor:pointer;font-weight:600}button{background:#73edc9;color:#10252b}.file:focus-within{outline:2px solid white}.file input{position:absolute;opacity:0;width:1px;height:1px}input{max-width:100%}input[type=number]{width:85px}section{border-top:1px solid #40565f;padding:14px 0;display:grid;grid-template-columns:110px 1fr 112px;gap:10px;overflow-wrap:anywhere}section span{color:#95b8c7;font:14px monospace}strong{color:#73edc9}.fast{color:#ffbd81}footer{border:1px solid #496069;border-radius:12px;padding:16px;margin-top:22px}#summary{font-weight:600;margin:25px 0 10px}@media(max-width:550px){section{grid-template-columns:1fr}}
+</style>
+<header><b>◩ CueCut / Subtitle Check</b><small>Free · Files stay on your device</small></header>
+<main><h1>Can viewers read it in time?</h1>
+<p>Open an SRT or WebVTT file, or paste subtitles below. Try the example to find a phrase split across two captions.</p>
+<label class="file">Open subtitles<input id="file" type="file" accept=".srt,.vtt,.txt"></label>
+<textarea id="src" aria-label="Subtitle text" rows="7" spellcheck="false">1
+00:00:01,000 --> 00:00:03,000
+We can publish the
+
+2
+00:00:03,000 --> 00:00:04,000
+first draft this Friday.</textarea>
+<form class="row"><label>Find phrase <input id="phrase" maxlength="100" value="the first" type="search"></label>
+<label>Max chars/sec <input id="speed" type="number" min="1" max="100" value="18" required></label><button>Check captions</button></form>
+<div id="summary" role="status"></div><div id="results"></div>
+</main>
+<footer><div><b>Only have audio or video?</b><br><small>Direct HTTPS links · Up to 30 min · $0.01 per started minute</small></div>
+<a href="https://apify.com/receptive_gentleness/cuecut-audio-video-transcriber?utm_source=github&amp;utm_medium=web&amp;utm_campaign=subtitle_check">Create subtitles with CueCut →</a></footer>
+<p><small>Times point to captions. Search ignores case and punctuation and works best with space-separated words. <a href="https://github.com/Motsar95/cuecut-subtitle-check">Python CLI and tests</a></small></p>
+<script>
+function analyze(source,phrase,limit){
+ const rows=[],tokens=[],marked=new Set()
+ const words=s=>s.toLowerCase().match(/[\p{L}\p{N}_]+/gu)||[]
+ function ms(s){let [h,m,sec,f]=[0,...s.split(/[:,.]/).map(Number)].slice(-4);if(m>59||sec>59)throw Error('Invalid timestamp');return ((h*60+m)*60+sec)*1000+f}
+ for(const block of source.trim().split(/\n[ \t]*\n+/)){
+  const lines=block.trim().split('\n')
+  if(/^(WEBVTT|NOTE|STYLE|REGION)(\s|$)/.test(lines[0]))continue
+  const i=lines[0].includes('-->')?0:1
+  const t=(lines[i]||'').trim().match(/^((?:\d+:)?\d\d:\d\d[.,]\d{3})\s+-->\s+((?:\d+:)?\d\d:\d\d[.,]\d{3})(?:\s+.*)?$/)
+  const text=lines.slice(i+1).join(' ').replace(/<[^>]*>/g,'').replace(/\s+/g,' ').trim()
+  if(!t||!text||ms(t[2])<=ms(t[1]))throw Error('Check the timing and text of caption '+(rows.length+1))
+  const cps=Array.from(text).length*1000/(ms(t[2])-ms(t[1]))
+  for(const w of words(text))tokens.push([w,rows.length])
+  rows.push({start:t[1],text,cps,fast:cps>limit})
+ }
+ if(!rows.length)throw Error('Paste SRT or WebVTT captions first.')
+ const query=words(phrase);let hits=0
+ if(query.length)tokens.forEach(([w],i)=>{if(query.every((q,j)=>tokens[i+j]?.[0]===q)){hits++;for(let j=0;j<query.length;j++)marked.add(tokens[i+j][1])}})
+ return {rows,marked,hits}
+}
+const el=id=>document.getElementById(id)
+function run(){
+ el('results').replaceChildren()
+ try{
+ const {rows,marked,hits}=analyze(el('src').value,el('phrase').value,+el('speed').value)
+ el('summary').textContent=rows.length+' captions · '+rows.filter(r=>r.fast).length+' too fast · Phrase matches: '+hits
+ rows.forEach((r,i)=>{
+ const section=document.createElement('section')
+ for(const [tag,value] of [['span',r.start],[marked.has(i)?'strong':'div',r.text],['span',r.cps.toFixed(1)+' cps'+(r.fast?' ↑':'')]]){
+ const item=document.createElement(tag);item.textContent=value;section.append(item)}
+ if(r.fast)section.lastChild.className='fast'
+ el('results').append(section)
+ })
+ }catch(e){el('summary').textContent=e.message}
+}
+document.querySelector('form').onsubmit=e=>{e.preventDefault();run()}
+el('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>2000000){el('summary').textContent='Choose a subtitle file under 2 MB.';return}el('src').value=await f.text();el('phrase').value='';run()}
+run()
+</script></html>
